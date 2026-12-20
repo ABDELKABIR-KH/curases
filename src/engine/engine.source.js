@@ -4,18 +4,25 @@
 (function () {
   if (window.__customCursorEngineLoaded) return;
   window.__customCursorEngineLoaded = true;
+  const cleanup = [];
+  function listen(target, type, listener, options) {
+    target.addEventListener(type, listener, options);
+    cleanup.push(() => target.removeEventListener(type, listener, options));
+  }
 
   // ------------------------------------------
   // localStorage cache key & helpers
   // ------------------------------------------
   const STORAGE_KEY = "curases-cursor-config";
 
+  let currentId = "Handy";
+
   function saveSettingsToCache(id, opts) {
     try {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
-          id: id || "Blue",
+          id: id || currentId,
           speed: opts.speed,
           size: opts.size,
           color: opts.color || "",
@@ -48,14 +55,14 @@
             : undefined,
         })
       );
-    } catch (_) { /* quota / private-mode */ }
+    } catch { /* quota / private-mode */ }
   }
 
   function loadSettingsFromCache() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       return raw ? JSON.parse(raw) : null;
-    } catch (_) {
+    } catch {
       return null;
     }
   }
@@ -270,7 +277,7 @@
 
     try {
       return JSON.parse(raw);
-    } catch (_) {
+    } catch {
       return true;
     }
   }
@@ -387,7 +394,7 @@
   if (document.body) {
     document.body.appendChild(cursor);
   } else {
-    window.addEventListener("DOMContentLoaded", () => {
+    listen(window, "DOMContentLoaded", () => {
       document.body.appendChild(cursor);
     });
   }
@@ -469,7 +476,7 @@
     let length = 0;
     try {
       length = pathEl.getTotalLength();
-    } catch (_) {
+    } catch {
       return null;
     }
     if (!isFinite(length) || length <= 0) return null;
@@ -624,7 +631,6 @@
   // then it is jittered and smoothed like every other sketch line.
   function buildScribbleStroke(bbox, strokeWidth, rand, boilRand, boilAmp, amp) {
     const tilt = -0.32;
-    const ux = Math.cos(tilt), uy = Math.sin(tilt);
     const vx = -Math.sin(tilt), vy = Math.cos(tilt);
     const cx = (bbox.minX + bbox.maxX) / 2;
     const cy = (bbox.minY + bbox.maxY) / 2;
@@ -796,6 +802,7 @@
   // ----------------------------------------------------
   function updateCursor() {
     if (!activeSet) return;
+    scheduleRender();
 
     const raw =
       activeSet.states[activeState] ||
@@ -941,7 +948,10 @@
   // ----------------------------------------------------
   // Load cursor JSON by ID (case-insensitive with fallback)
   // ----------------------------------------------------
+  let loadVersion = 0;
   async function loadCursorSet(id) {
+    const version = ++loadVersion;
+    currentId = id || "Handy";
     try {
       const manifest = await loadManifest();
       const targetId = String(id || "Handy").trim().toLowerCase();
@@ -954,7 +964,8 @@
 
       const json = await loadPack(entry);
 
-      if (!json || typeof json.states !== "object") {
+      if (version !== loadVersion) return;
+      if (typeof json?.states?.normal !== "string" || !json.states.normal.trim()) {
         throw new Error("cursor pack is malformed");
       }
 
@@ -970,6 +981,7 @@
         cursor.style.display = "block";
       }
     } catch (error) {
+      if (version !== loadVersion) return;
       const detail = error instanceof Error ? error.message : String(error);
 
       // Never leave the page cursor-less. If a pack was never rendered the
@@ -981,7 +993,7 @@
         console.warn(
           `[Curases] Could not load cursor "${id || "default"}": ${detail}`
         );
-      } catch (_) { /* console unavailable */ }
+      } catch { /* console unavailable */ }
 
       try {
         window.dispatchEvent(
@@ -989,7 +1001,7 @@
             detail: { id: id || null, error: detail },
           })
         );
-      } catch (_) { /* CustomEvent unavailable */ }
+      } catch { /* CustomEvent unavailable */ }
     }
   }
 
@@ -1001,7 +1013,7 @@
     if (typeof value === "string") {
       try {
         return document.querySelector(value);
-      } catch (_) {
+      } catch {
         return null;
       }
     }
@@ -1155,6 +1167,7 @@
     if (hasMousePosition) {
       x = lastClientX - bounds.left;
       y = lastClientY - bounds.top;
+      scheduleRender();
     }
   }
 
@@ -1317,11 +1330,14 @@
   }
 
   function stepSpringWith(spring, target, dt, stiffness, damping) {
-    const force =
-      -stiffness * (spring.value - target) - damping * spring.velocity;
-
-    spring.velocity += force * dt;
-    spring.value += spring.velocity * dt;
+    // Keep the integrator stable at high damping and after dropped frames.
+    const steps = Math.ceil(dt * Math.max(30, damping, Math.sqrt(stiffness)));
+    const step = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      const force = -stiffness * (spring.value - target) - damping * spring.velocity;
+      spring.velocity += force * step;
+      spring.value += spring.velocity * step;
+    }
 
     if (
       Math.abs(spring.value - target) < 0.0005 &&
@@ -1766,6 +1782,7 @@
     renderDamp = 1;
 
     cancelHide();
+    scheduleRender();
     if (options.visible && activeSet) cursor.style.display = "block";
     return true;
   }
@@ -1843,6 +1860,7 @@
       initializeEntry(e, now);
     }
 
+    scheduleRender();
     if (options.visible && activeSet) cursor.style.display = "block";
   }
 
@@ -1851,7 +1869,16 @@
   // ----------------------------------------------------
   let lastFrameAt = 0;
 
+  let framePending = false;
+  function scheduleRender() {
+    if (framePending || !hasMousePosition || !options.visible) return;
+    framePending = true;
+    requestAnimationFrame(render);
+  }
+
   function render(frameTime) {
+    framePending = false;
+    if (!options.visible) return;
     const now =
       typeof frameTime === "number"
         ? frameTime
@@ -1929,32 +1956,39 @@
       cursor.style.opacity = "";
     }
 
-    requestAnimationFrame(render);
+    // CSS handles boil independently. Sleep once tracking and physics settle.
+    if (Math.abs(x - tx) > 0.01 || Math.abs(y - ty) > 0.01 ||
+        Math.abs(velocityX) + Math.abs(velocityY) > 0.0001 ||
+        wallBumpSide || springScale.velocity || springRotX.velocity ||
+        springRotY.velocity || springRotZ.velocity) {
+      scheduleRender();
+    } else {
+      lastFrameAt = 0;
+      velocityX = velocityY = 0;
+    }
   }
-
-  requestAnimationFrame(render);
 
   // Track pointer. Prefer pointermove; fall back to mousemove in older
   // browsers (and in the DOM-stub test harness).
   const MOVE_EVENT =
     typeof window.PointerEvent !== "undefined" ? "pointermove" : "mousemove";
 
-  window.addEventListener(MOVE_EVENT, handlePointerMove, { passive: true });
+  listen(window, MOVE_EVENT, handlePointerMove, { passive: true });
 
   // Re-entry / exit. The short hide delay lets the submerge animation read
   // before the custom cursor is removed at the viewport boundary.
-  document.addEventListener("pointerenter", handlePointerEnter);
-  document.addEventListener("mouseenter", handlePointerEnter);
-  document.addEventListener("pointerleave", scheduleHide);
-  document.addEventListener("mouseleave", scheduleHide);
+  listen(document, "pointerenter", handlePointerEnter);
+  listen(document, "mouseenter", handlePointerEnter);
+  listen(document, "pointerleave", scheduleHide);
+  listen(document, "mouseleave", scheduleHide);
 
-  window.addEventListener("resize", scheduleBoundsRefresh, { passive: true });
-  window.addEventListener("scroll", scheduleBoundsRefresh, {
+  listen(window, "resize", scheduleBoundsRefresh, { passive: true });
+  listen(window, "scroll", scheduleBoundsRefresh, {
     passive: true,
     capture: true,
   });
-  document.addEventListener("fullscreenchange", scheduleBoundsRefresh);
-  document.addEventListener("webkitfullscreenchange", scheduleBoundsRefresh);
+  listen(document, "fullscreenchange", scheduleBoundsRefresh);
+  listen(document, "webkitfullscreenchange", scheduleBoundsRefresh);
 
   refreshBounds();
 
@@ -2095,21 +2129,21 @@
   }
 
   // Mouse events for state detection
-  window.addEventListener("mousemove", updateStateFromEvent, { passive: true });
+  listen(window, "mousemove", updateStateFromEvent, { passive: true });
 
-  window.addEventListener("mousedown", () => {
+  listen(window, "mousedown", () => {
     isMouseDown = true;
     activeState = activeSet?.states?.click ? "click" : "normal";
     updateCursor();
   }, { passive: true });
 
-  window.addEventListener("mouseup", (e) => {
+  listen(window, "mouseup", (e) => {
     isMouseDown = false;
     updateStateFromEvent(e);
   }, { passive: true });
 
   // Focus events for typing state
-  document.addEventListener("focusin", (e) => {
+  listen(document, "focusin", (e) => {
     if (isTextInput(e.target)) {
       focusedInput = e.target;
       if (activeSet?.states?.typing) {
@@ -2119,7 +2153,7 @@
     }
   }, { passive: true });
 
-  document.addEventListener("focusout", (e) => {
+  listen(document, "focusout", (e) => {
     if (focusedInput === e.target) {
       focusedInput = null;
       activeState = "normal";
@@ -2238,15 +2272,42 @@
     return dataset;
   }
 
+  function applyOptions(settings) {
+    if (settings.speed !== undefined) options.speed = clampNumber(settings.speed, 0.1, 1, 1);
+    if (settings.edgeDive !== undefined) configureEdgeDive(settings.edgeDive);
+    const next = {};
+    if (settings.size !== undefined) next.size = clampNumber(settings.size, 0.1, 20, 1);
+    if (settings.color !== undefined) next.color = settings.color || "";
+    if (settings.roughness !== undefined) next.roughness = clampRoughness(settings.roughness);
+    if (settings.boil !== undefined) next.boil = clampBoil(settings.boil);
+    if (settings.outline !== undefined) next.outline = Math.max(0, parseFloat(settings.outline) || 0);
+    if (settings.fill !== undefined) next.fill = settings.fill === "scribble" ? "scribble" : "solid";
+    if (Object.keys(next).some((key) => next[key] !== options[key])) {
+      Object.assign(options, next);
+      updateCursor();
+    }
+  }
+
   const api = {
+    destroy() {
+      if (window.CustomCursor !== api) return;
+      loadVersion++;
+      options.visible = false;
+      cleanup.forEach((remove) => remove());
+      cancelHide();
+      if (boundsRaf) cancelAnimationFrame(boundsRaf);
+      detachScopeEvents(scopeEl);
+      observeScope(null);
+      removeScopeLayer();
+      restoreNativeCursor();
+      document.getElementById("curases-rough-style")?.remove();
+      cursor.remove();
+      delete window.Curases;
+      delete window.CustomCursor;
+      delete window.__customCursorEngineLoaded;
+    },
     init(config = {}) {
-      if (config.speed !== undefined) options.speed = config.speed;
-      if (config.size !== undefined) { options.size = config.size; updateCursor(); }
-      if (config.color !== undefined) { options.color = config.color || ""; updateCursor(); }
-      if (config.fill !== undefined) { options.fill = config.fill === "scribble" ? "scribble" : "solid"; updateCursor(); }
-      if (config.roughness !== undefined) { options.roughness = clampRoughness(config.roughness); updateCursor(); }
-      if (config.boil !== undefined) { options.boil = clampBoil(config.boil); updateCursor(); }
-      if (config.edgeDive !== undefined) configureEdgeDive(config.edgeDive);
+      applyOptions(config);
       hideNativeRequested = config.hideNative !== false;
       if (!hideNativeRequested) restoreNativeCursor();
       const targetId = config.cursor || config.id;
@@ -2263,15 +2324,14 @@
       this.load(id);
     },
     speed(v) {
-      options.speed = v;
+      applyOptions({ speed: v });
       saveSettingsToCache(null, options);
     },
     setSpeed(v) {
       this.speed(v);
     },
     size(v) {
-      options.size = v;
-      updateCursor();
+      applyOptions({ size: v });
       saveSettingsToCache(null, options);
     },
     setSize(v) {
@@ -2325,12 +2385,14 @@
       this.edgeDive(v);
     },
     state(s) {
+      if (s === activeState) return;
       activeState = s;
       updateCursor();
     },
     visibility(v) {
       options.visible = !!v;
-      cursor.style.display = v && activeSet ? "block" : "none";
+      if (v) scheduleRender();
+      cursor.style.display = v && activeSet && hasMousePosition ? "block" : "none";
     },
     show() {
       this.visibility(true);
@@ -2341,14 +2403,12 @@
     /** Apply a full settings object and persist to cache */
     applySettings(settings) {
       if (!settings) return;
-      if (settings.speed !== undefined) options.speed = settings.speed;
-      if (settings.size !== undefined) { options.size = settings.size; updateCursor(); }
-      if (settings.color !== undefined) { options.color = settings.color || ""; updateCursor(); }
-      if (settings.roughness !== undefined) { options.roughness = clampRoughness(settings.roughness); updateCursor(); }
-      if (settings.boil !== undefined) { options.boil = clampBoil(settings.boil); updateCursor(); }
-      if (settings.outline !== undefined) { options.outline = Math.max(0, parseFloat(settings.outline) || 0); updateCursor(); }
-      if (settings.fill !== undefined) { options.fill = settings.fill === "scribble" ? "scribble" : "solid"; updateCursor(); }
-      if (settings.edgeDive !== undefined) configureEdgeDive(settings.edgeDive);
+      applyOptions(settings);
+      if (settings.hideNative !== undefined) {
+        hideNativeRequested = settings.hideNative !== false;
+        if (!hideNativeRequested) restoreNativeCursor();
+        else if (activeSet) injectNativeHideCSS();
+      }
       saveSettingsToCache(settings.id, options);
       if (settings.id) loadCursorSet(settings.id);
     },
@@ -2360,8 +2420,9 @@
   // ----------------------------------------------------
   // BOOTSTRAP INITIAL SETTINGS
   // ----------------------------------------------------
+  // currentScript is cleared before DOMContentLoaded.
+  const dataset = getScriptDataset();
   function bootstrap() {
-    const dataset = getScriptDataset();
     const injected = window.__CURSOR_SETTINGS__ || null;
     const cached = loadSettingsFromCache();
 
@@ -2383,21 +2444,13 @@
 
     if (!hideNativeRequested) restoreNativeCursor();
 
-    if (effective.speed !== undefined) options.speed = effective.speed;
-    if (effective.size !== undefined) options.size = effective.size;
-    if (effective.color !== undefined) options.color = effective.color;
-    if (effective.roughness !== undefined) options.roughness = clampRoughness(effective.roughness);
-    if (effective.boil !== undefined) options.boil = clampBoil(effective.boil);
-    if (effective.outline !== undefined) options.outline = Math.max(0, parseFloat(effective.outline) || 0);
-    if (effective.fill === "scribble") options.fill = "scribble";
-    if (effective.edgeDive !== undefined) configureEdgeDive(effective.edgeDive);
-
-    const initialId = effective.id || effective.cursor || "Blue";
+    applyOptions(effective);
+    const initialId = effective.id || effective.cursor || "Handy";
     loadCursorSet(initialId);
   }
 
   if (document.readyState === "loading") {
-    window.addEventListener("DOMContentLoaded", bootstrap);
+    listen(window, "DOMContentLoaded", bootstrap);
   } else {
     bootstrap();
   }
@@ -2405,7 +2458,7 @@
   // ----------------------------------------------------
   // Optional message listener (cross-window/iframe)
   // ----------------------------------------------------
-  window.addEventListener(
+  listen(window,
     "message",
     (ev) => {
       const data = ev.data?.pluginMessage || ev.data;
@@ -2414,7 +2467,7 @@
       if (data.type === "cursor-load") {
         if (data.id) loadCursorSet(data.id);
         if (data.options?.speed !== undefined)
-          options.speed = data.options.speed;
+          applyOptions({ speed: data.options.speed });
       }
     },
     false

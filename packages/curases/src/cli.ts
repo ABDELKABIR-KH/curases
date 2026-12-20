@@ -145,7 +145,7 @@ function installPackage(cwd: string, pm: "npm" | "pnpm" | "yarn" | "bun") {
   try {
     execSync(cmd, { cwd, stdio: "pipe" });
     console.log(`  ${c.green}✔ Installed curases successfully${c.reset}`);
-  } catch (err) {
+  } catch {
     console.warn(`  ${c.yellow}⚠ Could not run ${cmd} automatically. Please run it manually.${c.reset}`);
   }
 }

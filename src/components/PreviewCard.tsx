@@ -210,8 +210,6 @@ function buildScribbleStroke(
   amp: number
 ): string {
   const tilt = -0.32;
-  const ux = Math.cos(tilt),
-    uy = Math.sin(tilt);
   const vx = -Math.sin(tilt),
     vy = Math.cos(tilt);
   const cx = (bbox.minX + bbox.maxX) / 2;
@@ -439,7 +437,6 @@ export default function PreviewCard({
   color = "",
   roughness = 0,
   boil = 0,
-  outline = 0,
   scribble = false,
   onReset,
 }: PreviewCardProps) {
@@ -468,10 +465,11 @@ export default function PreviewCard({
     }));
   }, [processedStates]);
 
-  // The 20-copy infinite clone secret (fills the screen completely, 0 gaps)
+  // Embla recycles slides. Keep enough for the 528px viewport and both edges.
   const slides = useMemo(() => {
     if (originalStates.length === 0) return [];
-    return new Array(20).fill(originalStates).flat();
+    const copies = Math.ceil(15 / originalStates.length);
+    return Array(copies).fill(originalStates).flat() as CursorState[];
   }, [originalStates]);
 
   const [tooltip, setTooltip] = useState<{
@@ -484,13 +482,11 @@ export default function PreviewCard({
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
   // Idle demo: when the pointer leaves the sandbox, the cursor runs its own
-  // loop and browses the carousel until the user comes back.
+  // loop with the selected state until the user comes back.
   const [isIdle, setIsIdle] = useState(false);
-  const [idleStateName, setIdleStateName] = useState("normal");
   const idleControls = useAnimationControls();
   const idlePosRef = useRef({ x: 0, y: 0 });
   const idleWasActiveRef = useRef(false);
-  const processedStatesRef = useRef<Record<string, string>>({});
 
   // Embla Engine with centered alignment and infinite loop
   const [emblaRef, emblaApi] = useEmblaCarousel({
@@ -512,36 +508,13 @@ export default function PreviewCard({
     }
   }, [emblaApi, slides, activeState, onStateChange]);
 
-  // Embla initializes before the slides exist, so `startIndex` is ignored.
-  // Centre the strip on the middle clone of the active state once on mount.
-  const hasCentered = useRef(false);
-  useEffect(() => {
-    if (!emblaApi || slides.length === 0 || hasCentered.current) return;
-    hasCentered.current = true;
-
-    const middle = Math.floor(slides.length / 2);
-    let target = -1;
-    let best = Infinity;
-    slides.forEach((slide, idx) => {
-      if (slide.name !== activeState) return;
-      const distance = Math.abs(idx - middle);
-      if (distance < best) {
-        best = distance;
-        target = idx;
-      }
-    });
-
-    if (target !== -1) {
-      emblaApi.scrollTo(target, true);
-      setSelectedIndex(target);
-    }
-  }, [emblaApi, slides, activeState]);
-
   useEffect(() => {
     if (!emblaApi) return;
+    const initial = requestAnimationFrame(onSelect);
     emblaApi.on("select", onSelect);
     emblaApi.on("reInit", onSelect);
     return () => {
+      cancelAnimationFrame(initial);
       emblaApi.off("select", onSelect);
       emblaApi.off("reInit", onSelect);
     };
@@ -568,7 +541,7 @@ export default function PreviewCard({
 
     if (bestIndex !== -1) {
       emblaApi.scrollTo(bestIndex);
-      setSelectedIndex(bestIndex);
+
     }
   }, [emblaApi, slides, activeState]);
 
@@ -585,7 +558,8 @@ export default function PreviewCard({
   const mouseY = useRef(0);
   const smoothX = useRef(0);
   const smoothY = useRef(0);
-  const requestRef = useRef<number>(0);
+  const miniRef = useRef<HTMLDivElement>(null);
+  const requestRef = useRef<number | null>(null);
 
   const getHotspotFor = useCallback(
     (stateName: string): [number, number] => {
@@ -608,13 +582,40 @@ export default function PreviewCard({
       smoothX.current = rect.width / 2;
       smoothY.current = rect.height / 2;
     }
-  }, [cursorStates, size]);
+  }, [cursorStates]);
+
+  const scheduleTracking = useCallback(() => {
+    if (requestRef.current !== null) return;
+    const animate = () => {
+      requestRef.current = null;
+      const cursor = miniRef.current;
+      if (!cursor) return;
+      const dx = mouseX.current - smoothX.current;
+      const dy = mouseY.current - smoothY.current;
+      const factor = speed >= 1 || Math.max(Math.abs(dx), Math.abs(dy)) < 0.01 ? 1 : speed;
+      smoothX.current += dx * factor;
+      smoothY.current += dy * factor;
+      const [hx, hy] = getHotspot();
+      cursor.style.transform = `translate3d(${smoothX.current - hx}px, ${smoothY.current - hy}px, 0) scale(${size})`;
+      if (factor < 1) requestRef.current = requestAnimationFrame(animate);
+    };
+    requestRef.current = requestAnimationFrame(animate);
+  }, [speed, size, getHotspot]);
+
+  useLayoutEffect(() => {
+    if (!isIdle) scheduleTracking();
+    return () => {
+      if (requestRef.current !== null) cancelAnimationFrame(requestRef.current);
+      requestRef.current = null;
+    };
+  }, [isIdle, cursorStates, scheduleTracking]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = previewRef.current?.getBoundingClientRect();
     if (!rect) return;
     mouseX.current = e.clientX - rect.left;
     mouseY.current = e.clientY - rect.top;
+    scheduleTracking();
   };
 
   const handleMouseEnter = () => {
@@ -638,30 +639,6 @@ export default function PreviewCard({
       window.Curases?.show();
     };
   }, []);
-
-  useEffect(() => {
-    const animate = () => {
-      smoothX.current += (mouseX.current - smoothX.current) * speed;
-      smoothY.current += (mouseY.current - smoothY.current) * speed;
-      const box = previewRef.current;
-      if (box) {
-        const cursorEl = box.querySelector(
-          ".preview-mini-cursor"
-        ) as HTMLElement | null;
-        if (cursorEl) {
-          const [hx, hy] = getHotspot();
-          cursorEl.style.transform = `translate3d(${smoothX.current - hx}px, ${smoothY.current - hy}px, 0) scale(${size})`;
-        }
-      }
-      requestRef.current = requestAnimationFrame(animate);
-    };
-    requestRef.current = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(requestRef.current);
-  }, [speed, size, getHotspot]);
-
-  useEffect(() => {
-    processedStatesRef.current = processedStates;
-  }, [processedStates]);
 
   // Let the demo play on its own when the pointer is not on the card, so the
   // cursor is alive on first load even before the user hovers the sandbox.
@@ -700,9 +677,6 @@ export default function PreviewCard({
       new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
     const run = async () => {
-      const states = processedStatesRef.current;
-      const restState = states.hover ? "hover" : activeState;
-
       const [shx, shy] = getHotspotFor(activeState);
       idlePosRef.current = {
         x: smoothX.current - shx,
@@ -714,7 +688,6 @@ export default function PreviewCard({
         scale: size,
         opacity: 1,
       });
-      setIdleStateName(restState);
 
       await wait(300);
 
@@ -725,7 +698,7 @@ export default function PreviewCard({
         const x = box.width * 0.3 + Math.random() * (box.width * 0.4);
         const y = 60 + Math.random() * (box.height * 0.3);
 
-        const [hx, hy] = getHotspotFor(restState);
+        const [hx, hy] = getHotspotFor(activeState);
         idlePosRef.current = { x: x - hx, y: y - hy };
         await idleControls.start({
           x: idlePosRef.current.x,
@@ -747,8 +720,6 @@ export default function PreviewCard({
   // Active SVG with live roughness and boil applied
   const renderedActiveSvg =
     processedStates[activeState] || processedStates.normal || "";
-  const renderedIdleSvg =
-    processedStates[idleStateName] || renderedActiveSvg;
 
   return (
     <div
@@ -826,6 +797,7 @@ export default function PreviewCard({
       {/* Interactive Mini-Cursor Tracking Mouse */}
       {renderedActiveSvg && (
         <div
+          ref={miniRef}
           className={`preview-mini-cursor${
             hasCustomColor ? " color-custom" : ""
           }${scribble ? " scribble-on" : ""}`}
@@ -837,7 +809,7 @@ export default function PreviewCard({
       )}
 
       {/* Idle cursor that runs its own demo while the pointer is away */}
-      {isIdle && renderedIdleSvg && (
+      {isIdle && renderedActiveSvg && (
         <motion.div
           className={`preview-idle-cursor${
             hasCustomColor ? " color-custom" : ""
@@ -845,7 +817,7 @@ export default function PreviewCard({
           style={effectiveColor ? { color: effectiveColor } : undefined}
           animate={idleControls}
           dangerouslySetInnerHTML={{
-            __html: withUniqueClipIds(renderedIdleSvg, "idle"),
+            __html: withUniqueClipIds(renderedActiveSvg, "idle"),
           }}
         />
       )}
@@ -862,7 +834,22 @@ export default function PreviewCard({
                     key={`${state.name}-${index}`}
                     className="preview-embla-slide"
                   >
-                    <div
+                    <button
+                      type="button"
+                      aria-label={`Preview ${state.name} cursor`}
+                      aria-pressed={isActive}
+                      tabIndex={isActive ? 0 : -1}
+                      onKeyDown={(event) => {
+                        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                          event.preventDefault();
+                          if (event.key === "ArrowLeft") emblaApi?.scrollPrev();
+                          else emblaApi?.scrollNext();
+                          const next = emblaApi?.selectedScrollSnap();
+                          if (next !== undefined) {
+                            emblaApi?.slideNodes()[next]?.querySelector("button")?.focus({ preventScroll: true });
+                          }
+                        }
+                      }}
                       className={`preview-state-card ${
                         isActive ? "active" : ""
                       }${hasCustomColor ? " color-custom" : ""}${

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Sparkles, Terminal, Code2, ArrowUpRight } from "lucide-react";
+import { Sparkles, Terminal, ArrowUpRight } from "lucide-react";
 import PromptModal from "./PromptModal";
 
 interface CursorItem {

@@ -12,14 +12,14 @@ const outputs = [
 const isDev = process.argv.includes("--dev");
 const cspSafe = process.env.CURASES_ENGINE_CSP_SAFE === "true";
 const debugProtection =
-  !isDev && !cspSafe && process.env.CURASES_DEBUG_PROTECTION !== "false";
+  !isDev && !cspSafe && process.env.CURASES_DEBUG_PROTECTION === "true";
 const selfDefending = !isDev && !cspSafe;
 
 const options = {
   compact: true,
-  controlFlowFlattening: !isDev,
+  controlFlowFlattening: false,
   controlFlowFlatteningThreshold: 0.75,
-  deadCodeInjection: !isDev,
+  deadCodeInjection: false,
   deadCodeInjectionThreshold: 0.25,
   debugProtection,
   debugProtectionInterval: debugProtection ? 4000 : 0,
@@ -28,14 +28,14 @@ const options = {
   disableConsoleOutput: false,
   identifierNamesGenerator: "hexadecimal",
   log: false,
-  numbersToExpressions: true,
+  numbersToExpressions: false,
   renameGlobals: false,
   selfDefending,
   simplify: true,
-  splitStrings: true,
+  splitStrings: false,
   splitStringsChunkLength: 10,
   stringArray: true,
-  stringArrayCallsTransform: true,
+  stringArrayCallsTransform: false,
   stringArrayCallsTransformThreshold: 0.75,
   stringArrayEncoding: ["base64"],
   stringArrayIndexShift: true,

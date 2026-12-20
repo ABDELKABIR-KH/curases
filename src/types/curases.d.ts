@@ -3,6 +3,13 @@ export {};
 declare global {
   interface Window {
     Curases?: {
+      applySettings: (settings: {
+        size: number;
+        speed: number;
+        color: string;
+        roughness: number;
+        fill: "solid" | "scribble";
+      }) => void;
       load: (id: string) => void;
       setSize: (size: number) => void;
       setSpeed: (speed: number) => void;

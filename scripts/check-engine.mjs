@@ -85,7 +85,7 @@ function makeResponse(body, status) {
   });
 }
 
-function runEngine({ base, failing }) {
+function runEngine({ base, failing, loading = false }) {
   const registry = [];
   const listeners = {};
   const calls = [];
@@ -96,7 +96,7 @@ function runEngine({ base, failing }) {
   const documentElement = createElement("html", registry);
 
   const document = {
-    readyState: "complete",
+    readyState: loading ? "loading" : "complete",
     currentScript: {
       src: "https://www.curases.com/engine.js",
       getAttribute: () => null,
@@ -108,6 +108,7 @@ function runEngine({ base, failing }) {
     createElement: (tag) => createElement(tag, registry),
     getElementById: (id) => registry.find((element) => element.id === id) || null,
     addEventListener() {},
+    removeEventListener() {},
     elementFromPoint: () => null,
   };
 
@@ -115,6 +116,9 @@ function runEngine({ base, failing }) {
     __CURSOR_ASSET_BASE__: base,
     addEventListener(type, handler) {
       (listeners[type] ||= []).push(handler);
+    },
+    removeEventListener(type, handler) {
+      listeners[type] = listeners[type].filter((fn) => fn !== handler);
     },
     dispatchEvent(event) {
       events.push(event);
@@ -157,12 +161,17 @@ function runEngine({ base, failing }) {
   );
   execute(window, document, localStorage, fetch, () => 0);
 
+  if (loading) {
+    document.currentScript = null;
+    window.dispatchEvent({ type: "DOMContentLoaded" });
+  }
   const cursor = registry.find((element) => element.id === "custom-cursor");
 
   return {
     cursor,
+    window,
     get hideStyle() {
-      return registry.find((element) => element.id === "curases-hide-native") || null;
+      return registry.find((element) => element.parentNode && element.id === "curases-hide-native") || null;
     },
     calls,
     events,
@@ -204,6 +213,23 @@ await check("successful pack renders and hides the native cursor", async () => {
   run.move(40, 40);
   assert(run.cursor.style.display === "block", "cursor was not shown after mousemove");
   assert(run.calls.length === 2, `expected 2 fetches, got ${run.calls.length}`);
+});
+
+await check("early script load keeps its settings and destroy restores the page", async () => {
+  const run = runEngine({ base: "https://www.curases.com", failing: false, loading: true });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert(run.hideStyle, "script settings lost before DOMContentLoaded");
+  run.window.Curases.destroy();
+  assert(!run.hideStyle && !run.cursor.parentNode, "cursor or hide style left mounted");
+  assert(!run.window.CustomCursor && !run.window.Curases, "engine globals left behind");
+  assert(Object.values(run.listeners).every((list) => !list.length), "window listeners leaked");
+});
+
+await check("destroy during pack loading cannot hide the native pointer later", async () => {
+  const run = runEngine({ base: "https://www.curases.com", failing: false });
+  run.window.Curases.destroy();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert(!run.hideStyle && !run.cursor.innerHTML, "late response rendered after destroy");
 });
 
 await check("failed pack keeps the native cursor and reports the error", async () => {

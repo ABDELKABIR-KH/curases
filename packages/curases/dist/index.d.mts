@@ -144,6 +144,7 @@ declare global {
     interface Window {
         __CURSOR_ASSET_BASE__?: string;
         __CURSOR_SETTINGS__?: {
+            hideNative?: boolean;
             id?: string;
             size?: number;
             speed?: number;
@@ -152,6 +153,7 @@ declare global {
         };
         __customCursorEngineLoaded?: boolean;
         CustomCursor?: {
+            destroy?: () => void;
             load: (id: string) => void;
             speed: (speed: number) => void;
             size: (size: number) => void;
@@ -160,6 +162,7 @@ declare global {
             state: (state: string) => void;
             visibility: (visible: boolean) => void;
             applySettings: (settings: {
+                hideNative?: boolean;
                 id?: string;
                 size?: number;
                 speed?: number;

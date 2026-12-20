@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, Copy, Sparkles, Terminal, Sliders, Grab, MousePointerClick, Ban } from "lucide-react";
+import { Check, Copy, Terminal, Grab, MousePointerClick, Ban } from "lucide-react";
 
 export default function HeroDemoBrowser() {
   const [selectedCursor, setSelectedCursor] = useState("Handy");

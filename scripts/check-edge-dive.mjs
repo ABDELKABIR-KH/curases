@@ -221,6 +221,7 @@ function runEngine() {
     move,
     enter,
     leave,
+    get pendingFrames() { return rafQueue.length; },
     get transform() {
       return cursor.style.transform || "";
     },
@@ -245,6 +246,39 @@ function baseTranslate(transform) {
   if (!match) throw new Error(`missing base translate: ${transform}`);
   return { x: parseFloat(match[1]), y: parseFloat(match[2]) };
 }
+
+await check("idle rendering sleeps and wakes for pointer and settings changes", async () => {
+  const run = runEngine();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert(!run.pendingFrames, "rendering before the first pointer event");
+  run.move(400, 300, 16);
+  run.tick();
+  run.window.Curases.setSpeed(2);
+  run.move(500, 300, 32);
+  run.tick();
+  assert(baseTranslate(run.transform).x === 500 - HOTSPOT[0], "speed overshot the pointer");
+  for (let i = 0; i < 180; i++) run.tick();
+  assert(!run.pendingFrames, "render loop stayed active at rest");
+  run.window.Curases.setSize(2);
+  run.tick();
+  assert(baseTranslate(run.transform).x === 500 - 2 * HOTSPOT[0], "stale hotspot");
+  run.window.Curases.setSpeed(0.1);
+  run.move(350, 300, 3000);
+  for (let i = 0; i < 180; i++) run.tick();
+  assert(Math.abs(baseTranslate(run.transform).x - (350 - 2 * HOTSPOT[0])) < 0.02, "trail stopped early");
+  assert(!run.pendingFrames, "trail did not settle");
+});
+
+await check("maximum damping remains stable after dropped frames", async () => {
+  const run = runEngine();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  run.window.Curases.setEdgeDive({ damping: 200, stiffness: 2000 });
+  run.enter(500, 1, 1000);
+  run.move(500, 300, 1050);
+  for (let i = 0; i < 100; i++) run.tick(50);
+  assert(!run.transform.includes("perspective"), "spring did not recover");
+  assert(!run.pendingFrames, "spring never settled");
+});
 
 await check("slow movement inside the buffer keeps the cursor visible", async () => {
   const run = runEngine();

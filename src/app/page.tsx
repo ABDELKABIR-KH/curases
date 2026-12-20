@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Check, ChevronDown, Copy, RotateCcw } from "lucide-react";
-import { motion, useSpring, useTransform } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import GitHubIcon from "@/components/GitHubIcon";
 import PreviewCard from "@/components/PreviewCard";
 
@@ -195,47 +195,41 @@ function ArcSwatch({
 }) {
   const radius = compact ? COMPACT_FAN_RADIUS : FAN_RADIUS;
   const angle = (fanAngle(index, total, compact) * Math.PI) / 180;
-  const progress = useSpring(0, { stiffness: 180, damping: 22, mass: 0.9 });
+  const x = Math.cos(angle) * radius;
+  const y = -Math.sin(angle) * radius;
+  const reduceMotion = useReducedMotion();
 
-  useEffect(() => {
-    progress.set(open ? 1 : 0);
-  }, [open, progress]);
-
-  const x = useTransform(progress, (value) => Math.cos(angle) * radius * value);
-  const y = useTransform(progress, (value) => -Math.sin(angle) * radius * value);
-  const scale = useTransform(progress, (value) => 0.35 + 0.65 * Math.min(value, 1));
-  const opacity = useTransform(progress, (value) => Math.min(value, 1));
-
+  // Keep the hit area stationary while the chip animates out from the dock.
   return (
-    <motion.div
-      className="absolute top-0 left-0"
+    <button
+      type="button"
+      onClick={onSelect}
+      tabIndex={open ? 0 : -1}
+      title={preset.name}
+      aria-label={preset.hint}
+      aria-pressed={selected}
+      className="absolute cursor-pointer rounded-lg"
       style={{
         width: FAN_SWATCH,
         height: FAN_SWATCH,
-        marginTop: -FAN_SWATCH / 2,
-        marginLeft: -FAN_SWATCH / 2,
-        x,
-        y,
-        scale,
-        opacity,
+        top: y - FAN_SWATCH / 2,
+        left: x - FAN_SWATCH / 2,
         pointerEvents: open ? "auto" : "none",
         zIndex: selected ? total + 1 : total - index,
       }}
     >
-      <button
-        type="button"
-        onClick={onSelect}
-        tabIndex={open ? 0 : -1}
-        title={preset.name}
-        aria-label={preset.hint}
-        aria-pressed={selected}
-        className={`block size-full cursor-pointer overflow-hidden rounded-[8px] transition-transform duration-200 hover:scale-110 [outline:0.8px_solid_#D4D4D4] [outline-offset:0.8px] ${
-          selected ? "[outline:2px_solid_#222222] [outline-offset:1px]" : ""
+      <motion.span
+        initial={false}
+        animate={open ? { x: 0, y: 0, scale: 1, opacity: 1 } : { x: -x, y: -y, scale: 0.35, opacity: 0 }}
+        transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 180, damping: 22, mass: 0.9 }}
+        className={`pointer-events-none block size-full overflow-hidden rounded-[8px] ${selected
+          ? "[outline:2px_solid_#222222] [outline-offset:1px]"
+          : "[outline:0.8px_solid_#D4D4D4] [outline-offset:0.8px]"
         }`}
       >
         <ChipFace kind={preset.kind} color={color} />
-      </button>
-    </motion.div>
+      </motion.span>
+    </button>
   );
 }
 
@@ -406,12 +400,12 @@ function ColorWheelPopover({
         />
         <input
           type="range"
-          min={25}
+          min={0}
           max={100}
           value={Math.round(hsv[2] * 100)}
           onChange={(e) => emit(hsv[0], hsv[1], Number(e.target.value) / 100)}
           aria-label="Color brightness"
-          className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full outline-none [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white [&::-moz-range-thumb]:bg-[#222222] [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:bg-[#222222] [&::-webkit-slider-thumb]:shadow"
+          className="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none rounded-full outline-none [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white [&::-moz-range-thumb]:bg-[#222222] [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:bg-[#222222] [&::-webkit-slider-thumb]:shadow"
           style={{ background: `linear-gradient(90deg, ${dark}, ${bright})` }}
         />
       </div>
@@ -438,7 +432,7 @@ function ColorWheelPopover({
           }}
           spellCheck={false}
           autoComplete="off"
-          className="w-full rounded-md bg-transparent px-1 py-0.5 font-mono text-[12px] text-ink outline-none focus:bg-black/[0.03]"
+          className="min-w-0 w-full rounded-md bg-transparent px-1 py-0.5 font-mono text-[12px] text-ink outline-none focus:bg-black/[0.03]"
           placeholder="#1B4962"
         />
         <button
@@ -551,7 +545,7 @@ function CodeBlock({
   return (
     <div className={`relative ${className}`}>
       <div className="overflow-clip rounded-[10px] bg-panel py-3 pr-12 pl-4">
-        <code className="block wrap-anywhere font-mono text-xs leading-5 text-code whitespace-pre">
+        <code className="block wrap-anywhere font-mono text-xs leading-5 text-code whitespace-pre-wrap">
           {children}
         </code>
       </div>
@@ -569,6 +563,46 @@ function CodeBlock({
         )}
       </button>
     </div>
+  );
+}
+
+function CursorNumber({ label, description, value, min, max, onChange }: {
+  label: string;
+  description: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (value: number) => void;
+}) {
+  // Preserve incomplete decimals while typing. Only send valid values to the engine.
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <label className="flex shrink-0 flex-col items-center rounded-xl bg-control px-1.5 py-1 text-[10px] leading-tight text-muted lg:flex-row lg:gap-3 lg:px-3 lg:py-2 lg:text-[13px]">
+      {label}
+      <input
+        type="number"
+        inputMode="decimal"
+        min={min}
+        max={max}
+        step={0.1}
+        aria-label={description}
+        value={draft ?? value}
+        onChange={(event) => {
+          const input = event.currentTarget;
+          setDraft(input.value);
+          if (input.value && input.validity.valid) onChange(input.valueAsNumber);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+        }}
+        onBlur={(event) => {
+          const number = event.currentTarget.valueAsNumber;
+          if (Number.isFinite(number)) onChange(Math.min(max, Math.max(min, Math.round(number * 10) / 10)));
+          setDraft(null);
+        }}
+        className="w-7 rounded bg-transparent text-center text-[13px] leading-5 font-medium text-ink [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+      />
+    </label>
   );
 }
 
@@ -590,6 +624,7 @@ export default function Home() {
   const compactFan = !useMinWidth("(min-width: 1024px)");
 
   // Copy feedback
+  const [manualCopy, setManualCopy] = useState("");
   const [copiedStep1, setCopiedStep1] = useState(false);
   const [copiedStep2, setCopiedStep2] = useState(false);
   const [copiedFloatingPrompt, setCopiedFloatingPrompt] = useState(false);
@@ -634,6 +669,7 @@ export default function Home() {
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
+        setManualCopy("");
         setIsColorPickerOpen(false);
         setIsWheelOpen(false);
         setIsMethodMenuOpen(false);
@@ -679,15 +715,13 @@ export default function Home() {
       const engine = getCursorEngine();
       if (!engine) return false;
 
-      engine.setSize(sizeVal);
-      engine.setSpeed(speedVal);
-      engine.setColor(selectedColor);
-      if (typeof engine.setRoughness === "function") {
-        engine.setRoughness(roughnessVal);
-      }
-      if (typeof engine.setFill === "function") {
-        engine.setFill(scribbleOn ? "scribble" : "solid");
-      }
+      engine.applySettings({
+        size: sizeVal,
+        speed: speedVal,
+        color: selectedColor,
+        roughness: roughnessVal,
+        fill: scribbleOn ? "scribble" : "solid",
+      });
       engine.state(activeCursorState);
       return true;
     };
@@ -715,8 +749,11 @@ export default function Home() {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      // Clipboard access can be blocked outside a secure context.
+      setCopied(false);
+      setManualCopy(text);
+      return;
     }
+    setManualCopy("");
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
   };
@@ -731,11 +768,6 @@ export default function Home() {
   const agentPrompt = `Install Curases, the custom cursor engine, with the "Handy" preset, size ${sizeVal.toFixed(1)}x, speed ${speedVal.toFixed(1)}${colorParam}${fillParam}${roughnessParam}. Docs: https://curases.com/llms.txt`;
   const scriptTag = `<script src="https://www.curases.com/engine.js" data-cursor="Handy" data-size="${sizeVal.toFixed(1)}" data-speed="${speedVal.toFixed(1)}"${colorAttr}${fillAttr}${roughnessAttr} defer></script>`;
   
-  const handleStateClick = (stateId: string) => {
-    setActiveCursorState(stateId);
-    getCursorEngine()?.state(stateId);
-  };
-
   const resetCursorSettings = () => {
     setSizeVal(1);
     setSpeedVal(1);
@@ -744,7 +776,7 @@ export default function Home() {
     setRoughnessVal(0.5);
     setIsColorPickerOpen(false);
     setIsWheelOpen(false);
-    handleStateClick("normal");
+    setActiveCursorState("normal");
   };
 
   return (
@@ -782,7 +814,7 @@ export default function Home() {
             </a>
           </nav>
           <div className="flex items-center gap-3">
-            <span className="font-body text-[11px] leading-4 font-[450] text-[#00000033] underline decoration-dotted decoration-[#00000033] underline-offset-2">
+            <span className="font-body text-[11px] leading-4 font-[450] text-muted underline decoration-dotted decoration-[#00000033] underline-offset-2">
               v0.2.0
             </span>
             <a
@@ -791,7 +823,7 @@ export default function Home() {
               rel="noreferrer"
               aria-label="View Curases on GitHub"
               title="View Curases on GitHub"
-              className="inline-flex size-3 shrink-0 items-center justify-center text-[#00000033] transition-colors hover:text-ink"
+              className="inline-flex size-3 shrink-0 items-center justify-center text-muted transition-colors hover:text-ink"
             >
               <GitHubIcon className="size-3" />
             </a>
@@ -817,7 +849,7 @@ export default function Home() {
                 cursorStates={cursorAssets?.states ?? EMPTY_CURSOR_STATES}
                 hotspots={cursorAssets?.hotspots}
                 activeState={activeCursorState}
-                onStateChange={handleStateClick}
+                onStateChange={setActiveCursorState}
                 size={sizeVal}
                 speed={speedVal}
                 color={selectedColor}
@@ -1048,9 +1080,17 @@ export default function Home() {
         </footer>
       </div>
 
+      {manualCopy && (
+        <div className="fixed bottom-28 left-1/2 z-50 w-[min(90vw,480px)] -translate-x-1/2 rounded-xl border border-border bg-white p-4 text-sm shadow-lg">
+          <p role="status">Clipboard unavailable. Select and copy the text below.</p>
+          <textarea readOnly aria-label="Text to copy" className="my-2 w-full bg-panel p-2 font-mono text-xs" value={manualCopy} onFocus={(event) => event.target.select()} />
+          <button type="button" className="underline" onClick={() => setManualCopy("")}>Close</button>
+        </div>
+      )}
+
       <aside
         aria-label="Cursor controls"
-        className="fixed bottom-[21px] left-1/2 z-50 flex w-max max-w-[calc(100vw-24px)] -translate-x-1/2 items-center justify-center gap-[6px] rounded-2xl bg-surface px-2 py-2 [outline:0.8px_solid_#0000000A] lg:gap-[10px]"
+        className="fixed bottom-[21px] left-1/2 z-50 flex w-max max-w-[calc(100vw-24px)] -translate-x-1/2 items-center justify-center gap-[6px] max-[360px]:gap-0.5 rounded-2xl bg-surface px-2 py-2 [outline:0.8px_solid_#0000000A] lg:gap-[10px]"
       >
         <div
           className={`relative flex h-[42px] shrink-0 items-center justify-center transition-[width] duration-300 ${
@@ -1111,6 +1151,7 @@ export default function Home() {
           <div
             role="group"
             aria-label="Cursor color presets"
+            inert={!isColorPickerOpen}
             aria-hidden={!isColorPickerOpen}
             className="pointer-events-none absolute z-50 size-0"
             style={{
@@ -1162,68 +1203,9 @@ export default function Home() {
 
         <span className="h-[30px] w-px shrink-0 bg-line" />
 
-        <div className="flex shrink-0 items-center gap-1.5 rounded-xl bg-control px-2 py-2 [outline:0.8px_solid_#00000005] lg:gap-4 lg:px-3.5">
-          <span className="hidden font-mono text-[13px] leading-[160%] text-muted lg:inline">
-            Size
-          </span>
-          <input
-            type="number"
-            min="0.5"
-            max="3"
-            step="0.1"
-            value={sizeVal}
-            onChange={(e) =>
-              setSizeVal(Math.min(3, Math.max(0.5, Number(e.target.value) || 1)))
-            }
-            aria-label="Cursor size multiplier"
-            className="w-7 bg-transparent text-center font-sans text-[13px] leading-[160%] font-medium text-muted outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          />
-          <span className="hidden font-sans text-[13px] leading-[165%] font-medium text-muted lg:inline">
-            X
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5 rounded-xl bg-control px-2 py-2 [outline:0.8px_solid_#00000005] lg:gap-4 lg:px-3.5">
-          <span className="hidden font-sans text-[13px] leading-[166%] font-medium text-muted lg:inline">
-            Speed
-          </span>
-          <input
-            type="number"
-            min="0.1"
-            max="2"
-            step="0.1"
-            value={speedVal}
-            onChange={(e) => setSpeedVal(Number(e.target.value) || 1)}
-            aria-label="Cursor speed multiplier"
-            className="w-7 bg-transparent text-center font-sans text-[13px] leading-[160%] font-medium text-muted outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          />
-          <span className="hidden font-sans text-[13px] leading-[165%] font-medium text-muted lg:inline">
-            X
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5 rounded-xl bg-control px-2 py-2 [outline:0.8px_solid_#00000005] lg:gap-4 lg:px-3.5">
-          <span className="hidden font-sans text-[13px] leading-[166%] font-medium text-muted lg:inline">
-            Rough
-          </span>
-          <input
-            type="number"
-            min="0"
-            max="3"
-            step="0.5"
-            value={roughnessVal}
-            onChange={(e) =>
-              setRoughnessVal(
-                Math.min(3, Math.max(0, Number(e.target.value) || 0)),
-              )
-            }
-            aria-label="Cursor edge roughness"
-            className="w-7 bg-transparent text-center font-sans text-[13px] leading-[160%] font-medium text-muted outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          />
-          <span className="hidden font-sans text-[13px] leading-[165%] font-medium text-muted lg:inline">
-            {roughnessVal === 0 ? "OFF" : "FX"}
-          </span>
-        </div>
+        <CursorNumber label="Size" description="Cursor size multiplier" value={sizeVal} min={0.5} max={3} onChange={setSizeVal} />
+        <CursorNumber label="Speed" description="Cursor speed multiplier" value={speedVal} min={0.1} max={1} onChange={setSpeedVal} />
+        <CursorNumber label="Rough" description="Cursor edge roughness" value={roughnessVal} min={0} max={2} onChange={setRoughnessVal} />
 
         <button
           type="button"
@@ -1249,9 +1231,9 @@ export default function Home() {
             onClick={() =>
               copyToClipboard(agentPrompt, setCopiedFloatingPrompt)
             }
-            className="min-w-[72px] rounded-l-xl py-2 pr-1 pl-2 text-left font-sans text-[13px] leading-[160%] font-medium text-white transition-colors hover:text-white/70 lg:min-w-[78px] lg:pr-2 lg:pl-3.5 cursor-pointer"
+            className="rounded-l-xl whitespace-nowrap py-2 pr-1 pl-2 text-left font-sans text-[13px] leading-[160%] font-medium text-white transition-colors hover:text-white/70 lg:min-w-[78px] lg:pr-2 lg:pl-3.5 cursor-pointer"
           >
-            {copiedFloatingPrompt ? "Copied" : "Copy prompt"}
+            {copiedFloatingPrompt ? "Copied" : <>Copy<span className="max-[400px]:hidden"> prompt</span></>}
           </button>
 
           <div className="relative">

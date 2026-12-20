@@ -168,6 +168,7 @@ declare global {
   interface Window {
     __CURSOR_ASSET_BASE__?: string;
     __CURSOR_SETTINGS__?: {
+      hideNative?: boolean;
       id?: string;
       size?: number;
       speed?: number;
@@ -176,6 +177,7 @@ declare global {
     };
     __customCursorEngineLoaded?: boolean;
     CustomCursor?: {
+      destroy?: () => void;
       load: (id: string) => void;
       speed: (speed: number) => void;
       size: (size: number) => void;
@@ -183,7 +185,7 @@ declare global {
       edgeDive?: (edgeDive: CurasesEdgeDive) => void;
       state: (state: string) => void;
       visibility: (visible: boolean) => void;
-      applySettings: (settings: { id?: string; size?: number; speed?: number; color?: string; edgeDive?: CurasesEdgeDive }) => void;
+      applySettings: (settings: { hideNative?: boolean; id?: string; size?: number; speed?: number; color?: string; edgeDive?: CurasesEdgeDive }) => void;
     };
   }
 }
@@ -216,31 +218,24 @@ export function initCurases(options: CurasesOptions = {}): Promise<CurasesInstan
     cdnUrl = DEFAULT_CDN,
   } = options;
 
-  // 1. Manage native cursor visibility style
-  if (hideNativeCursor && !document.getElementById(STYLE_ID)) {
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
-    style.textContent = "* { cursor: none !important; } html, body { cursor: none !important; }";
-    document.head.appendChild(style);
-  }
-
-  // 2. Configure engine parameters on window
+  // The engine hides the native pointer only after a pack has loaded.
   window.__CURSOR_ASSET_BASE__ = cdnUrl;
   window.__CURSOR_SETTINGS__ = {
     id: cursor,
+    hideNative: hideNativeCursor,
     size,
     speed,
     color,
     edgeDive,
   };
 
-  // 3. If engine is already loaded on page, apply immediately
+  // If engine is already loaded on page, apply immediately
   if (window.CustomCursor) {
     window.CustomCursor.applySettings(window.__CURSOR_SETTINGS__);
     return Promise.resolve(createInstance());
   }
 
-  // 4. Inject remote engine script if not already present
+  // Inject remote engine script if not already present
   return new Promise((resolve, reject) => {
     let script = document.getElementById(ENGINE_SCRIPT_ID) as HTMLScriptElement | null;
 
@@ -249,10 +244,12 @@ export function initCurases(options: CurasesOptions = {}): Promise<CurasesInstan
       script.id = ENGINE_SCRIPT_ID;
       script.src = `${cdnUrl.replace(/\/$/, "")}/engine.js`;
       script.async = true;
+      script.setAttribute("data-hide-native", String(hideNativeCursor));
       script.crossOrigin = "anonymous";
 
       script.onload = () => resolve(createInstance());
       script.onerror = () => {
+        script?.remove();
         reject(new Error(`[Curases] Failed to load cursor engine from ${script?.src}`));
       };
 
@@ -278,6 +275,7 @@ export function initCurases(options: CurasesOptions = {}): Promise<CurasesInstan
 export function destroyCurases(): void {
   if (typeof document === "undefined") return;
 
+  window.CustomCursor?.destroy?.();
   const cursorEl = document.getElementById("custom-cursor");
   if (cursorEl) cursorEl.remove();
 

@@ -24,25 +24,6 @@ Inject into root layout/HTML and ensure native cursor hiding does not break inpu
   defer>
 </script>`;
 
-  const nextSnippet = `import Script from "next/script";
-
-export default function RootLayout({ children }: { children: React.ReactNode }) {
-  return (
-    <html lang="en">
-      <head>
-        <Script
-          src="https://curases.com/engine.js"
-          strategy="afterInteractive"
-          data-cursor="Handy"
-          data-size="1.0"
-          data-speed="1.0"
-        />
-      </head>
-      <body>{children}</body>
-    </html>
-  );
-}`;
-
   return (
     <section id="docs" className="w-full py-16 border-t border-zinc-900 bg-zinc-950/50">
       <div className="max-w-6xl mx-auto px-4">
