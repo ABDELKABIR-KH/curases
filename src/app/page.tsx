@@ -11,6 +11,7 @@ import {
 import { Check, ChevronDown, Copy, RotateCcw } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import GitHubIcon from "@/components/GitHubIcon";
+import DesktopCursors from "@/components/DesktopCursors";
 import PreviewCard from "@/components/PreviewCard";
 
 type CursorAssets = {
@@ -858,6 +859,8 @@ export default function Home() {
                 onReset={resetCursorSettings}
               />
             </div>
+
+            <DesktopCursors />
           </section>
 
           <section
